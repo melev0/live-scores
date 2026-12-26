@@ -1,7 +1,7 @@
 'use strict';
 // Fetches ESPN's public JSON and turns it into plain objects. Nothing here touches the page.
 // Every string that comes out is untrusted text: the screens only ever write it as text.
-const ESPN = (() => {
+const ESPN = (C => {
   const BASE = 'https://site.api.espn.com/apis/site/v2/sports/';
   // len = seconds in a period, n = periods in a normal game
   const LEAGUES = [
@@ -16,6 +16,7 @@ const ESPN = (() => {
   const arr = v => Array.isArray(v) ? v : [];
   const str = v => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '';
   const num = v => { const n = parseFloat(str(v).replace('+', '')); return Number.isFinite(n) ? n : 0; };
+  const hex = v => /^[0-9a-f]{6}$/i.test(str(v)) ? '#' + str(v).toLowerCase() : '';
   const idOf = v => /^\d{1,20}$/.test(str(v)) ? str(v) : '';
 
   // ---------- days ----------
@@ -70,13 +71,16 @@ const ESPN = (() => {
       const T = x.team || {}, L = arr(T.logos), pick = r => (L.find(g => arr(g.rel).includes(r)) || {}).href;
       const rank = +(x.curatedRank && x.curatedRank.current) || +x.rank || 0;
       return {
+        color: hex(T.color), alt: hex(T.alternateColor),
         id: idOf(T.id || x.id), abbr: str(T.abbreviation), name: str(T.name) || str(T.shortDisplayName) || str(T.displayName), short: str(T.shortDisplayName),
-        loc: str(T.location), full: str(T.displayName), logo: image(T.logoDark || pick('dark') || T.logo || pick('default')),
+        loc: str(T.location), full: str(T.displayName), logo: image(T.logoDark || pick('dark') || (soccer ? str(T.logo).replace('/soccer/500/', '/soccer/500-dark/') : T.logo) || pick('default')),
         score: state === 'pre' || state === 'off' ? null : num(x.score), won: x.winner === true, rank: rank > 0 && rank < 26 ? rank : 0,
         rec: str((arr(x.records)[0] || arr(x.record)[0] || {}).summary), lines: arr(x.linescores).map(v => str(v.displayValue) || str(v.value)),
       };
     };
-    const home = team(H), away = team(A), pid = str(sit.possession);
+    // Colleges go by their school. The scoreboard says "James Madison" where a game's own page says "Dukes".
+    const college = l.id === 'cfb' || l.id === 'cbb', fix = t => { if (college && t.loc && (!t.short || t.short === t.name)) t.short = t.loc; return t; };
+    const home = fix(team(H)), away = fix(team(A)), pid = str(sit.possession);
     const sd = str(t.shortDetail) || str(t.detail), m = /^(.+?) - (.+)$/.exec(sd);
     return {
       id, lg: l.id, at: Date.parse(e.date || c.date) || 0, tbd: c.timeValid === false || /TBD/.test(sd), state, home, away, period, done,
@@ -109,7 +113,7 @@ const ESPN = (() => {
     soccer: { goals: ['players', 'totalGoals'], ast: ['players', 'goalAssists'], shots: ['players', 'totalShots'], sog: ['players', 'shotsOnTarget'], saves: ['players', 'saves'] },
   };
 
-  function parseSummary(j, l) {
+  function parseSummary(j, l, all) {
     const h = j.header, g = game({ id: h.id, date: h.competitions[0].date, competitions: h.competitions }, l);
     if (!g) throw new Error('Not a game');
     const live = g.state === 'in', ice = new Set();
@@ -168,15 +172,39 @@ const ESPN = (() => {
     }
 
     // plays, newest first
-    const kindOf = c => str(((c.play || {}).type || {}).type);
-    const raw = l.kind === 'football' ? [...arr((j.drives || {}).previous), (j.drives || {}).current].filter(Boolean).flatMap(d => arr(d.plays).map(p => ({ ...p, team: p.team || d.team })))
-      : l.kind === 'soccer' ? arr(j.commentary).map(c => ({ id: 'c' + str(c.sequence), text: c.text, clock: c.time, team: (c.play || {}).team, scoringPlay: /^(goal|own-goal|penalty---scored)/.test(kindOf(c)) })) : arr(j.plays);
-    const seen = new Set(), plays = [];
+    const kindOf = c => str(((c.play || {}).type || {}).type), byName = new Map(['home', 'away'].flatMap(t => [g[t].full, g[t].name, g[t].short, g[t].loc].filter(Boolean).map(n => [plain(n), t]))), names = new Map();
+    for (const t of ['home', 'away']) for (const x of groups[t]) for (const r of x.rows) names.set(r.id, r.name);
+    const is = t => t ? sideOf(t.id) || (t.id ? '' : byName.get(plain(t.displayName)) || '') : '', per = p => l.kind === 'hockey' && (p.period || {}).number > 4 ? p.so ? 'SO' : 'OT' + (p.period.number - 3) : periodName(l, +(p.period || {}).number || 0);
+    const who = p => arr(p.participants).map(x => str(((x || {}).athlete || {}).displayName) || names.get(str(((x || {}).athlete || {}).id)) || '').filter(Boolean).slice(0, 6);
+    const drives = l.kind === 'football' ? [...arr((j.drives || {}).previous), (j.drives || {}).current].filter(d => d && typeof d === 'object') : [];
+    const real = v => arr(v).filter(x => x && typeof x === 'object');
+    // Hockey's plays count the clock up while the scoreboard counts it down, and in a shootout their score is the shootout's.
+    const puck = p => {
+      const n = +(p.period || {}).number || 0, so = n > 4 && /^(SO|shootout)$/i.test(str((p.period || {}).displayValue)), m = /^(\d+):(\d\d)$/.exec(str((p.clock || {}).displayValue));
+      const len = n > 3 && (h.season || {}).type !== 3 ? 300 : 1200, left = m ? len - m[1] * 60 - m[2] : -1;
+      return { ...p, so, clock: { displayValue: so ? '' : left < 0 ? str((p.clock || {}).displayValue) : `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` }, ...(so ? { homeScore: undefined, awayScore: undefined, tally: typeof p.homeScore === 'number' && typeof p.awayScore === 'number' ? { home: p.homeScore, away: p.awayScore } : null } : {}) };
+    };
+    const raw = l.kind === 'football' ? drives.flatMap((d, i) => real(d.plays).map(p => ({ ...p, team: p.team || d.team, drive: str(d.id) || 'd' + i })))
+      : l.kind === 'soccer' ? real(j.commentary).map(c => ({ id: 'c' + str(c.sequence), text: c.text, clock: c.time, period: (c.play || {}).period, team: (c.play || {}).team, participants: (c.play || {}).participants, scoringPlay: /^(goal|own-goal|penalty---scored)/.test(kindOf(c)) })) : l.kind === 'hockey' ? real(j.plays).map(puck) : real(j.plays);
+    const heads = new Map(drives.map((d, i) => [str(d.id) || 'd' + i, { side: is(d.team), text: [str(d.description), str(d.displayResult)].filter(Boolean).join(', ') }]));
+    const seen = new Map(), plays = [];
     for (const p of raw) {
-      const id = str(p.id), text = str(p.text); if (!text || seen.has(id)) continue; seen.add(id);
-      plays.push({ id, text, clock: str((p.clock || {}).displayValue), per: periodName(l, +(p.period || {}).number || 0), side: sideOf((p.team || {}).id), scoring: p.scoringPlay === true, away: p.awayScore === undefined ? null : num(p.awayScore), home: p.homeScore === undefined ? null : num(p.homeScore), when: str((p.start || {}).downDistanceText) });
+      const id = str(p.id), text = str(p.text).replace(/\s+/g, ' ').slice(0, 600); if (!text) continue;
+      const v = { id, text, clock: str((p.clock || {}).displayValue), per: per(p), grp: p.drive || (p.period || {}).number || '', side: is(p.team), who: who(p), scoring: p.scoringPlay === true, away: p.awayScore === undefined ? null : num(p.awayScore), home: p.homeScore === undefined ? null : num(p.homeScore), when: str((p.start || {}).downDistanceText), tally: p.tally || null };
+      if (seen.has(id)) plays[seen.get(id)] = v; else { seen.set(id, plays.length); plays.push(v); }               // the same play twice: the later one is the fix
     }
-    return { id: g.id, game: g, groups, stats, plays: plays.reverse() };
+    // "D.Swift" in a play -> "D'Andre Swift" in the box score, when only one player on that team fits
+    const initial = n => { const w = bare(n).split(' '); return w.length > 1 ? w[0][0] + w.slice(1).join('') : w[0]; }, squad = { home: new Map(), away: new Map() };
+    const fullName = (n, s) => {
+      if (!squad.ready) { squad.ready = true; for (const t of ['home', 'away']) { const ids = new Set(); for (const x of groups[t]) for (const r of x.rows) if (!ids.has(r.id)) { ids.add(r.id); const k = initial(r.name); squad[t].set(k, squad[t].has(k) ? '' : r.name); } } }
+      return (squad[s] && squad[s].get(bare(n).replace(/ /g, ''))) || '';
+    };
+    const from = n => ['home', 'away'].filter(t => groups[t].some(x => x.rows.some(r => r.name === n))).join('').replace('homeaway', '');
+    // the live tracker, the shot chart, the win chance and the clips. A surprise in here never costs anyone the box score.
+    const extra = (f, none) => { try { return f(); } catch { return none; } }, last = new Map();
+    const once = l.kind === 'soccer' ? real(j.commentary) : raw.filter(p => str(p.id)).filter((p, i, A) => { if (!last.size) A.forEach((q, k) => last.set(str(q.id), k)); return last.get(str(p.id)) === i; });
+    const cast = extra(() => C.read(j, { l, g, is, side: p => is(p.team), who, per, person: fullName, from, raw: once, all }), { steps: [], shots: [] });
+    return { id: g.id, game: g, groups, stats, plays: plays.reverse(), heads, cast, chance: extra(() => C.chance(j), null), clips: extra(() => C.clips(j), []) };
   }
   function periodName(l, n) {
     if (!n) return '';
@@ -205,5 +233,5 @@ const ESPN = (() => {
     return stat === 'saves' && r.v.saves === undefined ? null : num(r.v[at[1]]);
   }
   return { LEAGUES, NUMBERS, league, board, summary, game, parseSummary, image, etDay, today, toDate, addDays, plain, bare, find, value, num, periodName };
-})();
+})(typeof CAST !== 'undefined' ? CAST : require('./cast.js'));
 if (typeof module !== 'undefined') module.exports = ESPN;

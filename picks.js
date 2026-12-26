@@ -103,17 +103,27 @@ const PICKS = (E => {
     return out(g.done < EARLY ? 'live' : size >= 3 ? 'pace' : size <= -5 ? 'behind' : 'live', now + more);
   }
 
-  // ---------- links: #w=<base64url of a UTF-8 JSON list> ----------
+  // ---------- links: #w=<base64url of a UTF-8 JSON list of {l, g, s, t}> ----------
   const clean = (v, n) => typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n) : '';
-  const tidy = x => x && typeof x === 'object' && clean(x.l, 140) ? { l: clean(x.l, 140), g: clean(x.g, 80), s: clean(x.s, 40) } : null;
+  // what kind of pick it is, best first
+  const KIND = ['Bet', 'Main', 'Parlay'], rank = t => (KIND.indexOf(t) + 4) % 4;
+  const tidy = x => x && typeof x === 'object' && clean(x.l, 140) ? { l: clean(x.l, 140), g: clean(x.g, 80), s: clean(x.s, 40), ...(KIND.includes(x.t) ? { t: x.t } : {}) } : null;
+  // Some links also open one game: #w=...&g=nba/401910187
+  // The two parts are read on their own, so a mistake in the game never costs anyone their picks.
+  const LINK = /#w=([\w-]+)(?:=|%3D)*(?=&|\s*$)/i;
+  function gameIn(text) {
+    const t = String(text || ''); if (!LINK.test(t)) return null;
+    let g = (/&g=([^&\s]*)/.exec(t) || [])[1] || ''; try { g = decodeURIComponent(g); } catch { return null; }
+    const m = /^([a-z]{2,5})\/(\d{1,20})\/?$/.exec(g.toLowerCase()); return m && E.league(m[1]) ? { lg: m[1], id: m[2] } : null;
+  }
   // -> list of picks, or null when it isn't one of these links
   function decode(text) {
-    const m = /#w=([\w-]+)=*\s*$/.exec(String(text || '')); if (!m || m[1].length > 60000) return null;
+    const m = LINK.exec(String(text || '')); if (!m || m[1].length > 60000) return null;
     try {
       const b = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), j = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(b, c => c.charCodeAt(0))));
       return Array.isArray(j) ? j.slice(0, 200).map(tidy).filter(Boolean) : null;
     } catch { return null; }
   }
-  return { parse, match, grade, decode, tidy, lgOf, TAG, sides };
+  return { parse, match, grade, decode, gameIn, rank, tidy, lgOf, TAG, sides };
 })(typeof ESPN !== 'undefined' ? ESPN : require('./espn.js'));
 if (typeof module !== 'undefined') module.exports = PICKS;

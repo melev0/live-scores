@@ -2,25 +2,29 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://site.api.espn.com; img-src 'self' https://a.espncdn.com data:; style-src 'self'; script-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://site.api.espn.com; img-src 'self' https://a.espncdn.com data:; style-src 'self'; font-src 'self'; script-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Live scores</title>
 <meta name="description" content="Live scores and every player's stats.">
-<meta name="theme-color" content="#0c0d0c">
+<meta name="theme-color" content="#12110f">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Live scores">
 <link rel="preconnect" href="https://site.api.espn.com" crossorigin>
 <link rel="preconnect" href="https://a.espncdn.com">
+<link rel="preload" href="fonts/barlow-condensed-900.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 <link rel="icon" href="icon-192.png" type="image/png">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
+<script src="cast.js" defer></script>
 <script src="espn.js" defer></script>
 <script src="picks.js" defer></script>
+<script src="draw.js" defer></script>
+<script src="track.js" defer></script>
 <script src="app.js" defer></script>
 </head>
 <body>
@@ -32,6 +36,7 @@
 </nav>
 <main id="main" tabindex="-1">
   <p id="note" class="note" role="status" hidden></p>
+  <p id="live" class="sr" role="log" aria-live="polite" aria-atomic="true"></p>
   <section id="scores" hidden></section>
   <section id="game" hidden></section>
   <section id="players" hidden></section>
